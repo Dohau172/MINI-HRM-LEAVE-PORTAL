@@ -101,6 +101,9 @@ export const ManagerDashboard: React.FC = () => {
   }, [requests]);
 
   // Thống kê nhanh
+  // [SEEDED_BUG: BUG-03-OUTSIDE (HIGH)] - Thẻ số liệu thống kê đơn (Stats Cards) trên đầu trang không ăn khớp với Bộ lọc phòng ban, luôn hiển thị tổng toàn công ty (Ngoài SRS)
+  // Lỗi: Luôn tính trên requests (toàn công ty) thay vì lọc theo selectedDepartment,
+  // khiến Quản lý khi chọn 1 phòng ban cụ thể thì số đếm trên thẻ bị lệch hoàn toàn so với bảng đơn bên dưới.
   const stats = useMemo(() => {
     return {
       total: requests.length,

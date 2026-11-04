@@ -444,6 +444,7 @@ export const EmployeeDashboard: React.FC = () => {
                 placeholder="Nhập lý do chi tiết..."
               />
               {/* Chips gợi ý nhanh */}
+              {/* [SEEDED_BUG: BUG-02-OUTSIDE] [MEDIUM] - Nút Gợi ý nhanh tự ý ghi đè và xóa sạch văn bản người dùng đã gõ mà không có cảnh báo xác nhận (Ngoài SRS) */}
               <div className="flex flex-wrap gap-1.5 mt-2">
                 <span className="text-[10px] text-slate-400 font-medium self-center">Gợi ý nhanh:</span>
                 {quickReasons.map((qr, idx) => (
@@ -486,12 +487,14 @@ export const EmployeeDashboard: React.FC = () => {
             </div>
 
             {/* Click 4: Nút Nộp đơn */}
-            {/* [SEEDED_BUG: BUG-12] [MEDIUM] - Race Condition / Double Submission do thiếu disabled/debounce (Ngoài SRS) */}
-            {/* Lỗi: Nút không bị vô hiệu hóa khi đang submitting, cho phép người dùng click đúp gửi 2 request song song tạo 2 đơn trùng nhau */}
             <button
               type="submit"
-              /* disabled={submitting} */
-              className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-sm text-sm transition flex items-center justify-center space-x-2"
+              disabled={submitting}
+              className={`w-full py-3 px-4 font-bold rounded-xl shadow-sm text-sm transition flex items-center justify-center space-x-2 ${
+                submitting
+                  ? 'bg-blue-400 text-white cursor-not-allowed'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white'
+              }`}
             >
               <Send className="w-4 h-4" />
               <span>{submitting ? 'Đang gửi...' : 'Nộp đơn xin nghỉ phép (Hoàn tất)'}</span>
