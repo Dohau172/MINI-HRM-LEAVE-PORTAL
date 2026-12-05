@@ -268,12 +268,12 @@ export const TeamCalendar: React.FC<TeamCalendarProps> = ({
                         key={l.id}
                         className={`px-1.5 py-0.5 text-[10px] font-medium rounded truncate flex items-center space-x-1 ${
                           isHalfDay
-                            ? 'bg-purple-100 text-purple-800'
+                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
                             : 'bg-rose-100 text-rose-800'
                         }`}
                         title={`${l.user?.fullName} (${l.leaveUnit}) - ${l.reason}`}
                       >
-                        <span>{isHalfDay ? '🟣' : '🔴'}</span>
+                        <span>{isHalfDay ? '🟡' : '🔴'}</span>
                         <span className="truncate">{l.user?.fullName}</span>
                       </div>
                     );

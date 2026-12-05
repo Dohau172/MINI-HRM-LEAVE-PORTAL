@@ -4,10 +4,25 @@ import { isWeekend, addDays, isBefore, isAfter, startOfDay, parseISO, isSameDay 
 export interface OverlapRange {
   startDate: Date | string;
   endDate: Date | string;
+  leaveUnit?: LeaveUnit;
   status: LeaveStatus;
 }
 
 export class LeaveRulesUtil {
+  /**
+   * Làm sạch chuỗi chống Stored XSS (BUG-002) & loại bỏ khoảng trắng thừa (BUG-OOD-010)
+   */
+  static sanitizeText(input: string): string {
+    if (!input) return '';
+    return input
+      .trim()
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#x27;');
+  }
+
   /**
    * BR-05: Tính số ngày làm việc thực tế (loại trừ Thứ 7, Chủ Nhật VÀ Ngày Lễ/Tết quốc gia)
    */
@@ -27,7 +42,7 @@ export class LeaveRulesUtil {
     const isSameDayRange = start.getTime() === end.getTime();
     if (leaveUnit === LeaveUnit.MORNING || leaveUnit === LeaveUnit.AFTERNOON) {
       if (!isSameDayRange) {
-        throw new Error('Nghỉ nửa ngày (0.5 ngày) chỉ được áp dụng khi Từ ngày trùng với Đến ngày (theo BR-06).');
+        throw new Error('Nghỉ nửa ngày (0.5 ngày) chỉ được áp dụng khi Từ ngày trùng với Đến ngày (trong cùng 1 ngày duy nhất) (theo BR-06).');
       }
       if (isWeekend(start) || this.isPublicHoliday(start, publicHolidays)) {
         return 0;
@@ -49,9 +64,6 @@ export class LeaveRulesUtil {
     return workingDaysCount;
   }
 
-  /**
-   * Kiểm tra một ngày có phải là Ngày Lễ, Tết quốc gia hay không
-   */
   static isPublicHoliday(targetDate: Date, publicHolidays: Date[]): boolean {
     const target = startOfDay(targetDate);
     return publicHolidays.some((h) => isSameDay(startOfDay(h), target));
@@ -63,58 +75,76 @@ export class LeaveRulesUtil {
   static validateProbationConstraint(contractType: ContractType, leaveType: LeaveType): void {
     if (contractType === ContractType.PROBATION && leaveType !== LeaveType.UNPAID) {
       throw new Error(
-        'Nhân sự trong giai đoạn thử việc chỉ được phép xin "Nghỉ không hưởng lương" (Unpaid Leave) theo quy định tại BR-02.',
+        'Nhân sự trong thời gian thử việc chỉ được phép tạo đơn "Nghỉ không hưởng lương" (theo BR-02).',
       );
     }
   }
 
   /**
-   * BR-07: Ràng buộc nộp đơn lùi ngày & Khóa kỳ công ngày 25
+   * FIX BUG-OOD-015: Kiểm tra trần số ngày tối đa cho các loại phép chế độ theo BLLĐ 2019
+   */
+  static validateSpecialLeaveMaxDuration(leaveType: LeaveType, workingDays: number): void {
+    if (leaveType === LeaveType.WEDDING_BEREAVEMENT && workingDays > 3.0) {
+      throw new Error(
+        `Nghỉ Cưới / Tang có hưởng lương tối đa 3.0 ngày làm việc theo quy định pháp luật (bạn đang chọn ${workingDays} ngày).`,
+      );
+    }
+    if (leaveType === LeaveType.MATERNITY && workingDays > 180.0) {
+      throw new Error(
+        `Nghỉ thai sản tối đa 180 ngày làm việc (bạn đang chọn ${workingDays} ngày).`,
+      );
+    }
+    if (leaveType === LeaveType.SICK && workingDays > 30.0) {
+      throw new Error(
+        `Nghỉ ốm đau hưởng BHXH mỗi đợt tối đa 30.0 ngày làm việc (bạn đang chọn ${workingDays} ngày).`,
+      );
+    }
+  }
+
+  /**
+   * BR-07 & BR-07B: Ràng buộc nộp đơn lùi ngày (cho phép lùi <= 3 ngày làm việc) & Khóa kỳ công
    */
   static validateBackdatedAndPayrollLock(
     startDateInput: Date | string,
     referenceDate: Date = new Date(),
-    lockedDateLimits: Date[] = [], // Các mốc ngày đã bị khóa sổ kỳ công
+    lockedPeriods: { monthYear: string; endDate: Date }[] = [],
+    publicHolidays: Date[] = [],
   ): void {
     const start = startOfDay(typeof startDateInput === 'string' ? parseISO(startDateInput) : startDateInput);
     const ref = startOfDay(referenceDate);
 
-    // 1. Kiểm tra không lùi quá 3 ngày làm việc
+    // 1. Kiểm tra không lùi quá 3 ngày làm việc (FIX: đổi >= 3 thành > 3 để cho phép lùi đúng 3 ngày làm việc)
     if (isBefore(start, ref)) {
       let cursor = addDays(ref, -1);
       let pastWorkingDays = 0;
 
       while (!isBefore(cursor, start)) {
-        if (!isWeekend(cursor)) {
+        if (!isWeekend(cursor) && !this.isPublicHoliday(cursor, publicHolidays)) {
           pastWorkingDays += 1;
         }
         cursor = addDays(cursor, -1);
       }
 
-      // [SEEDED_BUG: BUG-02 (MEDIUM)] - Lỗi so sánh biên (Off-by-one): dùng >= 3 thay vì > 3
-      // Hậu quả: Nhân viên nộp lùi đúng 3 ngày làm việc (mức biên tối đa được phép theo BR-07) bị báo lỗi sai.
-      if (pastWorkingDays >= 3) {
+      if (pastWorkingDays > 3) {
         throw new Error('Từ ngày không được lùi về quá khứ quá 3 ngày làm việc (theo BR-07).');
       }
     }
 
     // 2. Kiểm tra xung đột với kỳ công đã khóa
-    for (const lockedCutoff of lockedDateLimits) {
-      if (!isAfter(start, startOfDay(lockedCutoff))) {
+    for (const locked of lockedPeriods) {
+      if (!isAfter(start, startOfDay(locked.endDate))) {
         throw new Error(
-          `Khoảng thời gian nghỉ thuộc kỳ tính lương đã khóa sổ (${lockedCutoff.toISOString().slice(0, 10)}). Không thể tạo đơn theo BR-07.`,
+          `Khoảng thời gian nghỉ thuộc kỳ tính lương đã khóa sổ (${locked.monthYear}). Hệ thống từ chối ghi nhận (theo BR-07).`,
         );
       }
     }
   }
 
   /**
-   * BR-08: Linh hoạt chứng từ y tế cho nghỉ ốm
+   * FIX BUG-001: BR-08 Chứng từ y tế bắt buộc khi nghỉ ốm >= 2.0 ngày làm việc
    */
   static validateMedicalAttachment(leaveType: LeaveType, workingDays: number, attachmentUrl?: string | null): void {
-    // [SEEDED_BUG: BUG-04 (MEDIUM)] - Lỗi điều kiện biên: dùng > 2.0 thay vì >= 2.0
-    // Hậu quả: Nghỉ ốm đúng 2.0 ngày không bị bắt buộc nộp chứng từ y tế (vi phạm BR-08).
-    if (leaveType === LeaveType.SICK && workingDays > 2.0) {
+    if (leaveType === LeaveType.SICK && workingDays >= 2.0) {
       if (!attachmentUrl || attachmentUrl.trim() === '') {
         throw new Error(
           'Nghỉ ốm đau từ 2 ngày làm việc trở lên bắt buộc phải đính kèm chứng từ y tế hợp lệ (theo BR-08).',
@@ -124,22 +154,52 @@ export class LeaveRulesUtil {
   }
 
   /**
-   * BR-01: Kiểm tra quỹ phép năm khả dụng (kết hợp phép năm nay + phép tồn năm cũ nếu trước 31/03)
+   * FIX BUG-010, BUG-OOD-001 & BUG-OOD-008:
+   * Kiểm tra quỹ phép năm khả dụng (xét theo ngày nghỉ thực tế startDate/endDate, hỗ trợ tách vắt qua mốc 31/03)
    */
   static validateAnnualLeaveBalance(
     requestedDays: number,
     annualQuota: number,
     usedApprovedDays: number,
     previousYearQuota: number = 0,
-    currentDate: Date = new Date(),
-  ): { available: number; remaining: number } {
-    const currentYear = currentDate.getFullYear();
-    const expiryDate = new Date(`${currentYear}-03-31T23:59:59.999Z`);
-    const isPreviousQuotaValid = !isAfter(currentDate, expiryDate);
+    leaveStartDate: Date = new Date(),
+    leaveEndDate?: Date,
+    leaveUnit: LeaveUnit = LeaveUnit.FULL_DAY,
+    publicHolidays: Date[] = [],
+  ): { available: number; remaining: number; daysBeforeExpiry: number; daysAfterExpiry: number } {
+    const start = startOfDay(leaveStartDate);
+    const end = startOfDay(leaveEndDate || leaveStartDate);
+    const leaveYear = start.getFullYear();
+    const expiryDate = startOfDay(new Date(`${leaveYear}-03-31T00:00:00.000Z`));
 
-    // Nếu trước 31/03 thì được cộng thêm phép tồn năm cũ
-    const totalGranted = annualQuota + (isPreviousQuotaValid ? previousYearQuota : 0);
-    const available = Math.max(0, totalGranted - usedApprovedDays);
+    // Đếm số ngày làm việc nằm trước/trong 31/03 vs sau 31/03 (xử lý đơn vắt qua 31/03 - 01/04)
+    let daysBeforeExpiry = 0;
+    let daysAfterExpiry = 0;
+
+    if (leaveUnit === LeaveUnit.MORNING || leaveUnit === LeaveUnit.AFTERNOON) {
+      if (!isAfter(start, expiryDate)) {
+        daysBeforeExpiry = requestedDays;
+      } else {
+        daysAfterExpiry = requestedDays;
+      }
+    } else {
+      let cur = start;
+      while (!isAfter(cur, end)) {
+        if (!isWeekend(cur) && !this.isPublicHoliday(cur, publicHolidays)) {
+          if (!isAfter(cur, expiryDate)) {
+            daysBeforeExpiry += 1.0;
+          } else {
+            daysAfterExpiry += 1.0;
+          }
+        }
+        cur = addDays(cur, 1);
+      }
+    }
+
+    // Phép tồn cũ chỉ được dùng cho phần ngày nghỉ <= 31/03
+    const usableCarryOver = Math.min(previousYearQuota, daysBeforeExpiry);
+    const totalGrantedForRequest = annualQuota + usableCarryOver;
+    const available = Math.max(0, totalGrantedForRequest - usedApprovedDays);
 
     if (requestedDays > available) {
       throw new Error(
@@ -147,29 +207,32 @@ export class LeaveRulesUtil {
       );
     }
 
-    return { available, remaining: available - requestedDays };
+    return {
+      available,
+      remaining: available - requestedDays,
+      daysBeforeExpiry,
+      daysAfterExpiry,
+    };
   }
 
   /**
-   * BR-09: Xác định số cấp phê duyệt dựa trên thời lượng nghỉ
-   * Dưới 3 ngày: 1 cấp (Line Manager); Từ 3 ngày trở lên: 2 cấp (HoD / Director)
+   * FIX BUG-003: BR-09 Phân cấp phê duyệt: Đơn >= 3.0 ngày yêu cầu 2 cấp duyệt
    */
   static determineApprovalLevel(workingDays: number): { approvalLevel: number; initialStatus: LeaveStatus } {
-    // [SEEDED_BUG: BUG-05 (MEDIUM)] - Lỗi phân cấp duyệt: dùng > 3.0 thay vì >= 3.0
-    // Hậu quả: Đơn đúng 3.0 ngày làm việc chỉ gán approvalLevel = 1, bỏ qua cấp duyệt của Giám đốc (vi phạm BR-09).
-    if (workingDays > 3.0) {
-      return { approvalLevel: 2, initialStatus: LeaveStatus.PENDING }; // Cần qua LM duyệt rồi mới lên Director
+    if (workingDays >= 3.0) {
+      return { approvalLevel: 2, initialStatus: LeaveStatus.PENDING };
     }
     return { approvalLevel: 1, initialStatus: LeaveStatus.PENDING };
   }
 
   /**
-   * BR-13: Chống trùng lịch nghỉ
+   * FIX BUG-OOD-004: BR-13 Chống trùng lịch nghỉ cá nhân (cho phép ghép MORNING + AFTERNOON trong cùng 1 ngày)
    */
   static validateOverlapping(
     newStartInput: Date | string,
     newEndInput: Date | string,
     existingRequests: OverlapRange[],
+    newLeaveUnit: LeaveUnit = LeaveUnit.FULL_DAY,
   ): void {
     const newStart = startOfDay(typeof newStartInput === 'string' ? parseISO(newStartInput) : newStartInput);
     const newEnd = startOfDay(typeof newEndInput === 'string' ? parseISO(newEndInput) : newEndInput);
@@ -186,11 +249,25 @@ export class LeaveRulesUtil {
       const reqStart = startOfDay(typeof req.startDate === 'string' ? parseISO(req.startDate) : req.startDate);
       const reqEnd = startOfDay(typeof req.endDate === 'string' ? parseISO(req.endDate) : req.endDate);
 
-      const hasOverlap = !isAfter(newStart, reqEnd) && !isBefore(newEnd, reqStart);
-      if (hasOverlap) {
-        throw new Error(
-          `Khoảng thời gian nghỉ trùng lặp với đơn nghỉ phép đã có (${reqStart.toISOString().slice(0, 10)} đến ${reqEnd.toISOString().slice(0, 10)}) đang ở trạng thái ${req.status} (theo BR-13).`,
-        );
+      const hasDateOverlap = !isAfter(newStart, reqEnd) && !isBefore(newEnd, reqStart);
+      if (hasDateOverlap) {
+        // Nếu cả 2 đơn đều trong cùng 1 ngày duy nhất và khác buổi (MORNING vs AFTERNOON) thì hợp lệ
+        const isSingleSameDay =
+          isSameDay(newStart, newEnd) &&
+          isSameDay(reqStart, reqEnd) &&
+          isSameDay(newStart, reqStart);
+
+        const isCompatibleHalfDays =
+          isSingleSameDay &&
+          req.leaveUnit &&
+          ((newLeaveUnit === LeaveUnit.MORNING && req.leaveUnit === LeaveUnit.AFTERNOON) ||
+            (newLeaveUnit === LeaveUnit.AFTERNOON && req.leaveUnit === LeaveUnit.MORNING));
+
+        if (!isCompatibleHalfDays) {
+          throw new Error(
+            `Khoảng thời gian từ ${newStart.toISOString().slice(0, 10)} đến ${newEnd.toISOString().slice(0, 10)} đã trùng lặp với đơn xin nghỉ phép khác của bạn (${reqStart.toISOString().slice(0, 10)} đến ${reqEnd.toISOString().slice(0, 10)}) (theo BR-13).`,
+          );
+        }
       }
     }
   }
@@ -200,31 +277,28 @@ export class LeaveRulesUtil {
    */
   static validateCanRecall(status: LeaveStatus): void {
     if (status !== LeaveStatus.PENDING && status !== LeaveStatus.PENDING_DIRECTOR) {
-      throw new Error('Chỉ được phép Rút đơn khi đơn chưa được duyệt (trạng thái Chờ duyệt).');
+      throw new Error(`Không thể thực hiện thao tác. Đơn đang ở trạng thái ${status} không hợp lệ (theo BR-11).`);
     }
   }
 
   static validateCanRequestCancel(status: LeaveStatus): void {
     if (status !== LeaveStatus.APPROVED) {
-      throw new Error('Chỉ có thể tạo Yêu cầu hủy đối với các đơn đã được phê duyệt.');
+      throw new Error(`Không thể thực hiện thao tác. Đơn đang ở trạng thái ${status} không hợp lệ (theo BR-11).`);
     }
   }
 
   /**
-   * BR-12: Lý do bắt buộc khi từ chối đơn
+   * FIX BUG-007 & BUG-OOD-010: BR-12 Lý do bắt buộc khi từ chối đơn (trim() & thông báo chuẩn ERR-VAL-12)
    */
   static validateRejectReason(rejectReason: string): void {
     if (!rejectReason || rejectReason.trim().length < 10) {
-      throw new Error('Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự (theo BR-12).');
+      throw new Error('Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự trở lên (theo BR-12).');
     }
   }
 
-  /**
-   * BR-11: Chỉ cho phép chỉnh sửa khi đơn ở trạng thái Chờ duyệt
-   */
   static validateCanModifyOrCancel(status: LeaveStatus): void {
     if (status !== LeaveStatus.PENDING && status !== LeaveStatus.PENDING_DIRECTOR) {
-      throw new Error('Chỉ được phép chỉnh sửa hoặc hủy khi đơn ở trạng thái Chờ duyệt.');
+      throw new Error(`Không thể thực hiện thao tác. Đơn đang ở trạng thái ${status} không hợp lệ (theo BR-11).`);
     }
   }
 }

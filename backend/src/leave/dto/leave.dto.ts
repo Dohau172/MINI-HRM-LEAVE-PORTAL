@@ -1,4 +1,5 @@
 import { IsBoolean, IsEnum, IsNotEmpty, IsOptional, Length } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { LeaveType, LeaveUnit } from '@prisma/client';
 
 export class CreateLeaveDto {
@@ -16,8 +17,10 @@ export class CreateLeaveDto {
   @IsNotEmpty({ message: 'Vui lòng chọn Đến ngày' })
   endDate: string;
 
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsNotEmpty({ message: 'Lý do nghỉ không được để trống' })
-  @Length(10, 500, { message: 'Lý do nghỉ phải có độ dài tối thiểu 10 ký tự (theo FR-05)' })
+  // FIX BUG-005 & BUG-OOD-010: Độ dài 5 - 500 ký tự sau khi trim() theo SRS Bảng 2-3a & URD Bảng 3-1
+  @Length(5, 500, { message: 'Lý do nghỉ phép phải có độ dài tối thiểu từ 5 ký tự trở lên (theo FR-05)' })
   reason: string;
 
   @IsOptional()
@@ -40,7 +43,8 @@ export class EditLeaveDto {
   endDate?: string;
 
   @IsOptional()
-  @Length(10, 500, { message: 'Lý do nghỉ phải có độ dài tối thiểu 10 ký tự' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Length(5, 500, { message: 'Lý do nghỉ phép phải có độ dài tối thiểu từ 5 ký tự trở lên' })
   reason?: string;
 
   @IsOptional()
@@ -48,9 +52,10 @@ export class EditLeaveDto {
 }
 
 export class RejectLeaveDto {
-  @IsNotEmpty({ message: 'Lý do từ chối không được để trống' })
-  // [SEEDED_BUG: BUG-08 (LOW)] - Thiếu thông điệp lỗi tiếng Việt thân thiện, trả về tiếng Anh mặc định của class-validator
-  @Length(10, 500)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsNotEmpty({ message: 'Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự trở lên (theo BR-12).' })
+  // FIX BUG-007 & BUG-OOD-010: Thông báo tiếng Việt chuẩn ERR-VAL-12 sau khi trim()
+  @Length(10, 500, { message: 'Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự trở lên (theo BR-12).' })
   rejectReason: string;
 }
 
@@ -76,14 +81,16 @@ export class CreateDelegationDto {
   @IsNotEmpty({ message: 'Vui lòng chọn ngày kết thúc ủy quyền' })
   endDate: string;
 
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsNotEmpty({ message: 'Vui lòng nhập lý do ủy quyền' })
-  @Length(5, 500, { message: 'Lý do ủy quyền tối thiểu 5 ký tự' })
+  @Length(5, 500, { message: 'Lý do ủy quyền bắt buộc phải có tối thiểu từ 5 ký tự trở lên' })
   reason: string;
 }
 
 export class RequestCancelDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsNotEmpty({ message: 'Vui lòng nhập lý do hủy đơn đã duyệt' })
-  @Length(5, 500, { message: 'Lý do hủy đơn tối thiểu 5 ký tự' })
+  @Length(5, 500, { message: 'Lý do yêu cầu hủy đơn phải đạt tối thiểu từ 5 ký tự trở lên' })
   cancelReason: string;
 }
 

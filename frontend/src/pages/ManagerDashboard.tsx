@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import api from '../services/api';
 import {
   LeaveRequest,
-  LeaveStatus,
   Delegation,
   LEAVE_TYPE_LABELS,
   LEAVE_UNIT_LABELS,
@@ -15,9 +14,7 @@ import {
   Check,
   X,
   Search,
-  Filter,
   ShieldCheck,
-  AlertCircle,
   Paperclip,
   Building2,
   Clock,
@@ -29,10 +26,7 @@ import {
   UserCheck,
   Calendar,
   Undo2,
-  Send,
-  Trash2,
   Bell,
-  Sparkles,
 } from 'lucide-react';
 
 export const ManagerDashboard: React.FC = () => {
@@ -52,9 +46,6 @@ export const ManagerDashboard: React.FC = () => {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-
-  // Modal Xác nhận Hủy đơn (Confirm Cancel Request - BR-11)
-  const [confirmCancelModalReq, setConfirmCancelModalReq] = useState<LeaveRequest | null>(null);
 
   // Modal Thiết lập Ủy quyền DoA (FR-06 & BR-10)
   const [showDoAModal, setShowDoAModal] = useState(false);
@@ -91,7 +82,6 @@ export const ManagerDashboard: React.FC = () => {
     fetchDashboardData();
   }, [filterStatus]);
 
-  // Danh sách phòng ban
   const departments = useMemo(() => {
     const defaultDepts = ['Kỹ thuật', 'Nhân sự', 'Kinh doanh', 'Kế toán'];
     const dynamicDepts = requests
@@ -100,21 +90,22 @@ export const ManagerDashboard: React.FC = () => {
     return Array.from(new Set([...defaultDepts, ...dynamicDepts]));
   }, [requests]);
 
-  // Thống kê nhanh
-  // [SEEDED_BUG: BUG-03-OUTSIDE (HIGH)] - Thẻ số liệu thống kê đơn (Stats Cards) trên đầu trang không ăn khớp với Bộ lọc phòng ban, luôn hiển thị tổng toàn công ty (Ngoài SRS)
-  // Lỗi: Luôn tính trên requests (toàn công ty) thay vì lọc theo selectedDepartment,
-  // khiến Quản lý khi chọn 1 phòng ban cụ thể thì số đếm trên thẻ bị lệch hoàn toàn so với bảng đơn bên dưới.
+  // Đồng bộ thẻ thống kê với bộ lọc phòng ban đang chọn
   const stats = useMemo(() => {
-    return {
-      total: requests.length,
-      pending: requests.filter((r) => r.status === 'PENDING' || r.status === 'PENDING_DIRECTOR').length,
-      pendingCancel: requests.filter((r) => r.status === 'CANCEL_REQUESTED').length,
-      approved: requests.filter((r) => r.status === 'APPROVED').length,
-      rejected: requests.filter((r) => r.status === 'REJECTED').length,
-    };
-  }, [requests]);
+    const scoped =
+      selectedDepartment === 'ALL'
+        ? requests
+        : requests.filter((r) => r.user?.department === selectedDepartment);
 
-  // Lọc dữ liệu theo Từ khóa và Phòng ban
+    return {
+      total: scoped.length,
+      pending: scoped.filter((r) => r.status === 'PENDING' || r.status === 'PENDING_DIRECTOR').length,
+      pendingCancel: scoped.filter((r) => r.status === 'CANCEL_REQUESTED').length,
+      approved: scoped.filter((r) => r.status === 'APPROVED').length,
+      rejected: scoped.filter((r) => r.status === 'REJECTED').length,
+    };
+  }, [requests, selectedDepartment]);
+
   const filteredRequests = useMemo(() => {
     return requests.filter((req) => {
       if (selectedDepartment !== 'ALL' && req.user?.department !== selectedDepartment) {
@@ -134,7 +125,6 @@ export const ManagerDashboard: React.FC = () => {
     });
   }, [requests, selectedDepartment, searchQuery]);
 
-  // Nhóm theo phòng ban khi ở chế độ GROUPED
   const groupedByDepartment = useMemo(() => {
     const groups: Record<string, LeaveRequest[]> = {};
     filteredRequests.forEach((req) => {
@@ -145,11 +135,11 @@ export const ManagerDashboard: React.FC = () => {
     return groups;
   }, [filteredRequests]);
 
-  // Phê duyệt đơn (Level 1 hoặc Level 2)
   const handleApprove = async (req: LeaveRequest) => {
     const isLevel2 = req.approvalLevel === 2 && req.status === 'PENDING';
+    // FIX BUG-014: Dùng ký hiệu Unicode ≥ 3 thay vì LaTeX thô
     const msg = isLevel2
-      ? `Đơn này có thời lượng $\\ge 3$ ngày. Xác nhận phê duyệt Cấp 1 để chuyển tiếp lên Giám đốc bộ phận phê duyệt Cấp 2?`
+      ? `Đơn này có thời lượng ≥ 3 ngày. Xác nhận phê duyệt Cấp 1 để chuyển tiếp lên Giám đốc bộ phận phê duyệt Cấp 2?`
       : `Xác nhận phê duyệt đơn nghỉ phép của nhân viên: ${req.user?.fullName}?`;
 
     if (!window.confirm(msg)) return;
@@ -166,39 +156,38 @@ export const ManagerDashboard: React.FC = () => {
     }
   };
 
-  // Mở modal từ chối
   const handleOpenReject = (req: LeaveRequest) => {
     setRejectingRequest(req);
     setRejectReason('');
     setRejectError(null);
   };
 
-  // Xác nhận từ chối (Lý do $\ge 10$ ký tự theo BR-12)
+  // FIX BUG-007 & BUG-OOD-010: Kiểm tra độ dài sau khi trim() >= 10 ký tự và hiển thị thông báo tiếng Việt chuẩn ERR-VAL-12
   const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rejectingRequest) return;
     setRejectError(null);
 
     if (rejectReason.trim().length < 10) {
-      setRejectError('Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự (theo BR-12).');
+      setRejectError('Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự trở lên (theo BR-12).');
       return;
     }
 
     try {
       setActionLoading(true);
       await api.patch(`/leave/manager/request/${rejectingRequest.id}/reject`, {
-        rejectReason,
+        rejectReason: rejectReason.trim(),
       });
       setRejectingRequest(null);
       fetchDashboardData();
     } catch (err: any) {
-      setRejectError(err.response?.data?.message || 'Không thể từ chối đơn.');
+      const apiMsg = err.response?.data?.message;
+      setRejectError(Array.isArray(apiMsg) ? apiMsg.join(', ') : apiMsg || 'Không thể từ chối đơn.');
     } finally {
       setActionLoading(false);
     }
   };
 
-  // Xác nhận hoặc Bác bỏ Yêu cầu Hủy đơn đã duyệt (BR-11)
   const handleConfirmCancelAction = async (req: LeaveRequest, approve: boolean) => {
     const confirmMsg = approve
       ? `Xác nhận CHẤP THUẬN hủy đơn nghỉ phép của ${req.user?.fullName}? (Số ngày phép sẽ được hoàn trả lại quỹ)`
@@ -220,11 +209,15 @@ export const ManagerDashboard: React.FC = () => {
     }
   };
 
-  // Thiết lập Ủy quyền Duyệt đơn (DoA - FR-06 & BR-10)
   const handleCreateDoA = async (e: React.FormEvent) => {
     e.preventDefault();
     setDoaError(null);
     setDoaSuccess(null);
+
+    if (doaReason.trim().length < 5) {
+      setDoaError('Lý do ủy quyền bắt buộc phải có tối thiểu từ 5 ký tự trở lên.');
+      return;
+    }
 
     try {
       setActionLoading(true);
@@ -232,20 +225,20 @@ export const ManagerDashboard: React.FC = () => {
         delegateeId: doaDelegateeId,
         startDate: doaStartDate,
         endDate: doaEndDate,
-        reason: doaReason,
+        reason: doaReason.trim(),
       });
       setDoaSuccess(res.data.message || 'Thiết lập ủy quyền DoA thành công!');
       setDoaReason('');
       fetchDashboardData();
-      setTimeout(() => setShowDoAModal(false), 2000);
+      setTimeout(() => setShowDoAModal(false), 1500);
     } catch (err: any) {
-      setDoaError(err.response?.data?.message || 'Không thể thiết lập ủy quyền.');
+      const apiMsg = err.response?.data?.message;
+      setDoaError(Array.isArray(apiMsg) ? apiMsg.join(', ') : apiMsg || 'Không thể thiết lập ủy quyền.');
     } finally {
       setActionLoading(false);
     }
   };
 
-  // Thu hồi ủy quyền sớm
   const handleRevokeDoA = async (id: string) => {
     if (!window.confirm('Xác nhận thu hồi ủy quyền này sớm? Quyền duyệt và luồng thông báo sẽ hoàn trả về cho bạn.')) return;
     try {
@@ -292,7 +285,7 @@ export const ManagerDashboard: React.FC = () => {
                 <div className="text-xs text-slate-500">{LEAVE_UNIT_LABELS[req.leaveUnit]}</div>
                 {req.approvalLevel === 2 && (
                   <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 bg-purple-100 text-purple-800 font-bold rounded">
-                    Đơn $\ge 3$ ngày (2 cấp)
+                    Đơn ≥ 3 ngày (2 cấp)
                   </span>
                 )}
               </td>
@@ -305,7 +298,7 @@ export const ManagerDashboard: React.FC = () => {
                 {req.workingDays.toFixed(1)} ngày
               </td>
               <td className="py-3 px-4 max-w-xs">
-                <div className="text-xs text-slate-700">{req.reason}</div>
+                <div className="text-xs text-slate-700 break-words">{req.reason}</div>
                 {req.attachmentUrl && (
                   <div className="mt-1 flex items-center space-x-1">
                     <Paperclip className="w-3.5 h-3.5 text-blue-600" />
@@ -339,7 +332,6 @@ export const ManagerDashboard: React.FC = () => {
                 )}
               </td>
               <td className="py-3 px-4 text-center">
-                {/* 1. Xử lý đơn Chờ duyệt (PENDING hoặc PENDING_DIRECTOR) */}
                 {req.status === 'PENDING' || req.status === 'PENDING_DIRECTOR' ? (
                   <div className="flex items-center justify-center space-x-1.5">
                     <button
@@ -362,7 +354,6 @@ export const ManagerDashboard: React.FC = () => {
                     </button>
                   </div>
                 ) : req.status === 'CANCEL_REQUESTED' ? (
-                  /* 2. Xử lý yêu cầu hủy đơn đã duyệt (BR-11) */
                   <div className="flex items-center justify-center space-x-1.5">
                     <button
                       onClick={() => handleConfirmCancelAction(req, true)}
@@ -408,7 +399,6 @@ export const ManagerDashboard: React.FC = () => {
           </p>
         </div>
 
-        {/* Nút Ủy quyền DoA & Chế độ xem */}
         <div className="flex items-center space-x-2 flex-wrap">
           <button
             onClick={() => setShowDoAModal(true)}
@@ -498,7 +488,7 @@ export const ManagerDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. TABS CHÍNH: DANH SÁCH ĐƠN / LỊCH TRỰC QUAN / LỊCH SỬ ỦY QUYỀN */}
+      {/* 3. TABS CHÍNH */}
       <div className="flex items-center space-x-2 border-b border-slate-200 pb-2">
         <button
           onClick={() => setActiveTab('REQUESTS')}
@@ -541,7 +531,6 @@ export const ManagerDashboard: React.FC = () => {
       {activeTab === 'CALENDAR' ? (
         <TeamCalendar initialDepartment="ALL" />
       ) : activeTab === 'DELEGATIONS' ? (
-        /* TAB QUẢN LÝ ỦY QUYỀN (DoA) */
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
           <div className="flex justify-between items-center pb-3 border-b border-slate-100">
             <div>
@@ -619,9 +608,7 @@ export const ManagerDashboard: React.FC = () => {
           )}
         </div>
       ) : (
-        /* TAB DANH SÁCH ĐƠN DUYỆT */
         <>
-          {/* THANH CÔNG CỤ TÌM KIẾM & BỘ LỌC */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
               <div className="md:col-span-5 relative">
@@ -699,7 +686,6 @@ export const ManagerDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* VÙNG BẢNG DỮ LIỆU */}
           {loading ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-12 flex justify-center items-center">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -735,7 +721,7 @@ export const ManagerDashboard: React.FC = () => {
         </>
       )}
 
-      {/* 5. MODAL THIẾT LẬP ỦY QUYỀN DoA (FR-06 & BR-10) */}
+      {/* 5. MODAL THIẾT LẬP ỦY QUYỀN DoA */}
       {showDoAModal && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
@@ -821,7 +807,7 @@ export const ManagerDashboard: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Lý do ủy quyền *
+                  Lý do ủy quyền * (Tối thiểu 5 ký tự)
                 </label>
                 <textarea
                   required
@@ -855,7 +841,7 @@ export const ManagerDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 6. MODAL TỪ CHỐI ĐƠN (BR-12) */}
+      {/* 6. MODAL TỪ CHỐI ĐƠN (FIX BUG-007 & BUG-014) */}
       {rejectingRequest && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
@@ -877,15 +863,13 @@ export const ManagerDashboard: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={handleConfirmReject} className="space-y-4">
+            <form onSubmit={handleConfirmReject} noValidate className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Lý do từ chối * (Tối thiểu 10 ký tự theo BR-12)
                 </label>
                 <textarea
-                  required
                   rows={3}
-                  minLength={10}
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"

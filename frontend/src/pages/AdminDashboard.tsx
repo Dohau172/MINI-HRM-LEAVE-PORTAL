@@ -17,26 +17,19 @@ import {
   Users,
   FileSpreadsheet,
   Lock,
-  Unlock,
   History,
   Calendar,
   Plus,
   Trash2,
-  Edit,
-  AlertCircle,
   CheckCircle2,
   Download,
   Printer,
   X,
   Search,
-  Sparkles,
   Key,
   Server,
   Laptop,
-  Cpu,
   UserPlus,
-  Check,
-  RefreshCw,
   Info,
 } from 'lucide-react';
 
@@ -45,7 +38,6 @@ export const AdminDashboard: React.FC = () => {
   const isITAdmin = currentUser?.role === 'ADMIN';
   const isHR = currentUser?.role === 'HR';
 
-  // State các Tab: Tùy theo vai trò IT Admin hay HR Manager
   const [activeTab, setActiveTab] = useState<string>(isITAdmin ? 'USERS_PROVISION' : 'USERS_HR');
   const [users, setUsers] = useState<User[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -55,7 +47,7 @@ export const AdminDashboard: React.FC = () => {
   const [ssoConfig, setSsoConfig] = useState<SsoConfig | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Modal Cấp phát Tài khoản Mới (Dành riêng cho IT Admin - User Provisioning)
+  // Modal Cấp phát Tài khoản Mới (Dành riêng cho IT Admin)
   const [showCreateUserModal, setShowCreateUserModal] = useState(false);
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -75,20 +67,20 @@ export const AdminDashboard: React.FC = () => {
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const [adjustSuccess, setAdjustSuccess] = useState<string | null>(null);
 
-  // Modal Chỉnh sửa Chức vụ & Hợp đồng (HR Manager & IT Admin)
+  // Modal Chỉnh sửa Chức vụ & Hợp đồng
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editPosition, setEditPosition] = useState('');
   const [editRole, setEditRole] = useState<Role>('EMPLOYEE');
   const [editContract, setEditContract] = useState<ContractType>('OFFICIAL');
   const [editSeniority, setEditSeniority] = useState<number>(0);
 
-  // Form Thêm Ngày Lễ/Tết mới (Dành riêng cho HR Manager - FR-01)
+  // Form Thêm Ngày Lễ/Tết mới
   const [newHolidayName, setNewHolidayName] = useState('');
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayDesc, setNewHolidayDesc] = useState('');
   const [holidayError, setHolidayError] = useState<string | null>(null);
 
-  // Cấu hình SSO (Dành riêng cho IT Admin)
+  // Cấu hình SSO
   const [googleSsoEnabled, setGoogleSsoEnabled] = useState(true);
   const [googleClientId, setGoogleClientId] = useState('');
   const [microsoftSsoEnabled, setMicrosoftSsoEnabled] = useState(true);
@@ -151,7 +143,9 @@ export const AdminDashboard: React.FC = () => {
     }
   }, [currentUser?.role]);
 
-  // 1. Thao tác IT Admin: Cấp phát Tài khoản Gốc (User Provisioning)
+  // Đồng bộ trạng thái kỳ công 10/2026 từ state payrollPeriods (FIX BUG-015)
+  const currentPeriod = payrollPeriods.find((p) => p.monthYear === '10/2026') || payrollPeriods[0];
+
   const handleOpenCreateUser = () => {
     setNewFullName('');
     setNewEmail('');
@@ -191,7 +185,6 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // 2. Thao tác HR: Điều chỉnh Quỹ phép Thủ công (Ghi vết Audit Log - BR-15)
   const handleOpenAdjustQuota = (u: User) => {
     setAdjustingUser(u);
     setNewQuota(u.annualLeaveQuota);
@@ -207,7 +200,7 @@ export const AdminDashboard: React.FC = () => {
     setAdjustSuccess(null);
 
     if (adjustReason.trim().length < 5) {
-      setAdjustError('Lý do điều chỉnh bắt buộc tối thiểu 5 ký tự (theo BR-15).');
+      setAdjustError('Lý do giải trình điều chỉnh quỹ phép bắt buộc phải có từ 5 ký tự trở lên để ghi nhận Audit Log (theo BR-15).');
       return;
     }
 
@@ -224,7 +217,6 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // 3. Cập nhật Chức danh & Hợp đồng (HR & IT Admin)
   const handleOpenEditUser = (u: User) => {
     setEditingUser(u);
     setEditPosition(u.position);
@@ -251,7 +243,6 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // 4. Thao tác HR: Thêm & Xóa Ngày Lễ mới
   const handleAddHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
     setHolidayError(null);
@@ -281,7 +272,6 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // 5. Thao tác HR: Khóa sổ Kỳ công ngày 25 (FR-13 & BR-07)
   const handleLockPayroll = async (monthYear: string) => {
     if (
       !window.confirm(
@@ -309,7 +299,6 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // 6. Thao tác IT Admin: Lưu cấu hình SSO
   const handleSaveSso = async (e: React.FormEvent) => {
     e.preventDefault();
     setSsoSaveSuccess(null);
@@ -328,7 +317,7 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // Xuất file CSV/Excel
+  // Xuất file CSV có đầy đủ đuôi mở rộng .csv
   const handleExportCSV = () => {
     if (payrollSummary.length === 0) return;
     const headers = [
@@ -356,27 +345,27 @@ export const AdminDashboard: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    // [SEEDED_BUG: BUG-10 (LOW)] - Tên file xuất báo cáo bị thiếu đuôi mở rộng (.csv), khiến hệ điều hành không tự động mở bằng Excel
-    link.setAttribute('download', `Bang_Tong_Hop_Cong_Luong_export`);
+    link.setAttribute('download', `Bang_Tong_Hop_Cong_Luong_10_2026.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
+  // Tìm kiếm nhân sự không phân biệt chữ hoa - thường
   const filteredUsers = users.filter((u) => {
     if (!userSearchQuery.trim()) return true;
-    // [SEEDED_BUG: BUG-09 (LOW)] - Lỗi tìm kiếm phân biệt hoa - thường (Case-sensitive): so sánh trực tiếp không dùng toLowerCase()
+    const q = userSearchQuery.toLowerCase().trim();
     return (
-      u.fullName.includes(userSearchQuery) ||
-      u.email.includes(userSearchQuery) ||
-      u.department.includes(userSearchQuery) ||
-      u.position.includes(userSearchQuery)
+      u.fullName.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.department.toLowerCase().includes(q) ||
+      u.position.toLowerCase().includes(q)
     );
   });
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 font-sans">
-      {/* 1. HEADER CỔNG ADMIN - TỰ ĐỘNG CHUYỂN ĐỔI THEO VAI TRÒ SoD */}
+      {/* 1. HEADER CỔNG ADMIN */}
       <div
         className={`p-6 rounded-3xl shadow-lg border text-white flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
           isITAdmin
@@ -427,14 +416,20 @@ export const AdminDashboard: React.FC = () => {
               <span>+ Cấp Phát Tài Khoản Mới</span>
             </button>
           ) : (
+            /* FIX BUG-015: Đồng bộ trạng thái kỳ công động từ state payrollPeriods */
             <span className="text-xs text-slate-300 bg-slate-800/90 px-3.5 py-2 rounded-xl border border-slate-700">
-              Kỳ công: <strong>10/2026 (Đang mở)</strong>
+              Kỳ công:{' '}
+              <strong className={currentPeriod?.isLocked ? 'text-rose-400' : 'text-emerald-400'}>
+                {currentPeriod
+                  ? `${currentPeriod.monthYear} (${currentPeriod.isLocked ? 'Đã khóa' : 'Đang mở'})`
+                  : '10/2026 (Đang mở)'}
+              </strong>
             </span>
           )}
         </div>
       </div>
 
-      {/* BANNER THÔNG TIN PHÂN TÁCH NHIỆM VỤ (Separation of Duties - SoD) */}
+      {/* BANNER THÔNG TIN PHÂN TÁCH NHIỆM VỤ (SoD) */}
       <div
         className={`p-4 rounded-2xl border flex items-start space-x-3 text-xs leading-relaxed ${
           isITAdmin
@@ -558,7 +553,6 @@ export const AdminDashboard: React.FC = () => {
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600"></div>
         </div>
       ) : activeTab === 'USERS_PROVISION' || activeTab === 'USERS_HR' ? (
-        /* TAB 1: DANH SÁCH NHÂN SỰ & QUẢN TRỊ */
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-slate-100">
             <div>
@@ -686,7 +680,6 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       ) : activeTab === 'AUDIT_LOGS' || activeTab === 'AUDIT_LOGS_HR' ? (
-        /* TAB 2: NHẬT KÝ KIỂM TOÁN BẤT BIẾN (BR-15 & SoD) */
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
           <div className="pb-3 border-b border-slate-100 flex justify-between items-start">
             <div>
@@ -745,9 +738,10 @@ export const AdminDashboard: React.FC = () => {
                         {log.action}
                       </span>
                     </td>
+                    {/* FIX BUG-014: Thay ký tự LaTeX $\rightarrow$ bằng ký tự mũi tên Unicode → */}
                     <td className="py-3 px-4 font-mono text-xs">
                       <span className="text-rose-600 line-through mr-1">{log.oldValue}</span>
-                      <span>$\rightarrow$</span>
+                      <span>→</span>
                       <span className="text-emerald-600 font-bold ml-1">{log.newValue}</span>
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-700 max-w-sm italic">
@@ -763,7 +757,6 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       ) : activeTab === 'SSO_CONFIG' ? (
-        /* TAB IT ADMIN: CẤU HÌNH SSO & HẠ TẦNG KỸ THUẬT */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
             <div className="pb-3 border-b border-slate-100 flex justify-between items-center">
@@ -786,7 +779,6 @@ export const AdminDashboard: React.FC = () => {
             )}
 
             <form onSubmit={handleSaveSso} className="space-y-4">
-              {/* Google Workspace */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
                 <div className="flex justify-between items-center">
                   <div className="flex items-center space-x-2">
@@ -819,7 +811,6 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Microsoft 365 Azure AD */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
                 <div className="flex justify-between items-center">
                   <div className="flex items-center space-x-2">
@@ -852,7 +843,6 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Bắt buộc MFA */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex justify-between items-center">
                 <div>
                   <span className="font-bold text-sm text-slate-900">Bắt buộc Xác thực Hai Yếu tố (MFA / 2FA)</span>
@@ -880,7 +870,6 @@ export const AdminDashboard: React.FC = () => {
             </form>
           </div>
 
-          {/* Giám sát Trạng thái Máy chủ & Database */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
             <div className="pb-3 border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
@@ -934,9 +923,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       ) : activeTab === 'HOLIDAYS' ? (
-        /* TAB HR: DANH MỤC LỄ, TẾT QUỐC GIA (FR-01 & BR-05) */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Form thêm ngày Lễ */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
             <div className="pb-3 border-b border-slate-100">
               <h2 className="text-base font-bold text-slate-900 flex items-center space-x-2">
@@ -1004,7 +991,6 @@ export const AdminDashboard: React.FC = () => {
             </form>
           </div>
 
-          {/* Bảng danh sách Ngày Lễ */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
             <div className="pb-3 border-b border-slate-100 flex justify-between items-center">
               <div>
@@ -1041,9 +1027,8 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* TAB HR: CHỐT KỲ CÔNG & TIỀN LƯƠNG (FR-13 & FR-14 & BR-07) */
+        /* TAB HR: CHỐT KỲ CÔNG & TIỀN LƯƠNG */
         <div className="space-y-6">
-          {/* Card Quản lý Kỳ công */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-slate-100">
               <div>
@@ -1056,15 +1041,18 @@ export const AdminDashboard: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center space-x-2">
-                <button
-                  onClick={() => handleLockPayroll('10/2026')}
-                  className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-sm"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Khóa sổ Kỳ 10/2026</span>
-                </button>
-              </div>
+              {/* FIX BUG-015: Chỉ hiển thị nút Khóa sổ Kỳ 10/2026 nếu kỳ này chưa bị khóa */}
+              {!currentPeriod?.isLocked && (
+                <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => handleLockPayroll('10/2026')}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-sm"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Khóa sổ Kỳ 10/2026</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
@@ -1104,7 +1092,6 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Bảng Dữ liệu Tổng hợp Tiền lương & Xuất báo cáo */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-slate-100">
               <div>
@@ -1334,7 +1321,7 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 5. MODAL ĐIỀU CHỈNH QUỸ PHÉP THỦ CÔNG (HR MANAGER - BR-15) */}
+      {/* 5. MODAL ĐIỀU CHỈNH QUỸ PHÉP THỦ CÔNG */}
       {adjustingUser && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">

@@ -28,11 +28,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         annualLeaveQuota: true,
         previousYearQuota: true,
         seniorityYears: true,
+        isActive: true,
       },
     });
 
-    if (!user) {
-      throw new UnauthorizedException('Người dùng không tồn tại hoặc phiên đã hết hạn.');
+    // FIX BUG-OOD-014: Vô hiệu hóa token ngay lập tức nếu tài khoản bị khóa hoặc bị thay đổi vai trò
+    if (!user || !user.isActive || user.role !== payload.role) {
+      throw new UnauthorizedException('Phiên đăng nhập đã bị thu hồi do thay đổi phân quyền. Vui lòng đăng nhập lại.');
     }
 
     return user;

@@ -10,12 +10,13 @@ import {
 } from './dto/admin.dto';
 import { ContractType, LeaveStatus, LeaveType, Role } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { LeaveRulesUtil } from '../leave/leave-rules.util';
+import { startOfDay } from 'date-fns';
 
 @Injectable()
 export class AdminService {
   constructor(private prisma: PrismaService) {}
 
-  // Cấu hình SSO lưu trữ an toàn trong runtime (phân quyền chỉ dành riêng cho IT Admin)
   private ssoConfig = {
     googleEnabled: true,
     googleClientId: 'mini-hrm-enterprise-sso.apps.googleusercontent.com',
@@ -32,9 +33,6 @@ export class AdminService {
     },
   };
 
-  /**
-   * 1. Quản lý Hồ sơ & Chức danh Nhân sự (HR Manager & IT Admin đều có thể xem)
-   */
   async getAllUsers() {
     return this.prisma.user.findMany({
       select: {
@@ -56,9 +54,6 @@ export class AdminService {
     });
   }
 
-  /**
-   * 2. IT Admin Cấp phát Tài khoản Gốc (User Provisioning - SoD IT Admin)
-   */
   async createUser(dto: CreateUserDto, adminId: string, ipAddress?: string) {
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase().trim() },
@@ -100,7 +95,6 @@ export class AdminService {
       },
     });
 
-    // IT Admin ghi nhận việc cấp phát tài khoản vào Audit Log bất biến
     await this.prisma.auditLog.create({
       data: {
         adminId,
@@ -120,7 +114,7 @@ export class AdminService {
   }
 
   /**
-   * 3. Điều chỉnh Quỹ phép Thủ công & Ghi vết Audit Log (SoD: HR Manager - FR-05 & BR-15)
+   * FIX BUG-OOD-013: Kiểm tra bước nhảy 0.5 ngày & chặn giảm quỹ phép thấp hơn (usedDays + pendingDays)
    */
   async adjustQuota(adminId: string, targetUserId: string, dto: AdjustQuotaDto, ipAddress?: string) {
     const targetUser = await this.prisma.user.findUnique({
@@ -128,13 +122,39 @@ export class AdminService {
     });
 
     if (!targetUser) {
-      throw new NotFoundException('Người dùng không tồn tại.');
+      throw new NotFoundException('Dữ liệu yêu cầu không tồn tại hoặc đã bị xóa.');
+    }
+
+    if (!Number.isInteger(dto.newQuota * 2)) {
+      throw new BadRequestException('Số ngày phép điều chỉnh phải tuân theo bước nhảy 0.5 ngày (VD: 12.0, 12.5).');
+    }
+
+    // Tính tổng số ngày phép năm đã dùng + đang chờ duyệt
+    const activeAnnualLeaves = await this.prisma.leaveRequest.findMany({
+      where: {
+        userId: targetUserId,
+        leaveType: LeaveType.ANNUAL,
+        status: {
+          in: [
+            LeaveStatus.APPROVED,
+            LeaveStatus.PENDING,
+            LeaveStatus.PENDING_DIRECTOR,
+            LeaveStatus.CANCEL_REQUESTED,
+          ],
+        },
+      },
+    });
+    const usedAndPendingDays = activeAnnualLeaves.reduce((sum, l) => sum + l.workingDays, 0);
+
+    if (dto.newQuota < usedAndPendingDays) {
+      throw new BadRequestException(
+        `Không thể giảm quỹ phép xuống ${dto.newQuota} ngày vì nhân sự đã sử dụng hoặc đang chờ duyệt ${usedAndPendingDays} ngày phép năm. Vui lòng xử lý các đơn chờ duyệt trước.`,
+      );
     }
 
     const oldValue = targetUser.annualLeaveQuota.toString();
     const newValue = dto.newQuota.toString();
 
-    // Cập nhật số phép mới và ghi nhật ký kiểm toán trong transaction
     const [updatedUser, log] = await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: targetUserId },
@@ -147,7 +167,7 @@ export class AdminService {
           action: 'ADJUST_QUOTA',
           oldValue,
           newValue,
-          reason: dto.reason.trim(),
+          reason: LeaveRulesUtil.sanitizeText(dto.reason),
           ipAddress: ipAddress || '127.0.0.1',
         },
       }),
@@ -161,16 +181,20 @@ export class AdminService {
   }
 
   /**
-   * 4. Cập nhật Vai trò, Hợp đồng & Chức danh Nhân sự (HR Manager / IT Admin)
+   * FIX BUG-OOD-014: Đồng bộ cập nhật canApprove & tự động thu hồi DoA khi hạ quyền MANAGER/DIRECTOR
    */
   async updateUser(adminId: string, targetUserId: string, dto: UpdateUserRoleContractDto, ipAddress?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: targetUserId } });
-    if (!user) throw new NotFoundException('Người dùng không tồn tại.');
+    if (!user) throw new NotFoundException('Dữ liệu yêu cầu không tồn tại hoặc đã bị xóa.');
+
+    const nextRole = dto.role || user.role;
+    const nextCanApprove = nextRole === Role.MANAGER || nextRole === Role.DIRECTOR;
 
     const updated = await this.prisma.user.update({
       where: { id: targetUserId },
       data: {
-        role: dto.role || user.role,
+        role: nextRole,
+        canApprove: nextCanApprove,
         contractType: dto.contractType || user.contractType,
         position: dto.position || user.position,
         department: dto.department || user.department,
@@ -178,7 +202,17 @@ export class AdminService {
       },
     });
 
-    // Ghi Audit Log nếu có thay đổi hợp đồng hoặc vai trò
+    // Nếu người dùng bị thu hồi quyền phê duyệt -> Vô hiệu hóa toàn bộ DoA liên quan
+    if (!nextCanApprove) {
+      await this.prisma.delegation.updateMany({
+        where: {
+          OR: [{ delegatorId: targetUserId }, { delegateeId: targetUserId }],
+          isActive: true,
+        },
+        data: { isActive: false },
+      });
+    }
+
     if (dto.contractType && dto.contractType !== user.contractType) {
       await this.prisma.auditLog.create({
         data: {
@@ -213,10 +247,6 @@ export class AdminService {
     };
   }
 
-  /**
-   * 5. Xem Nhật ký Kiểm toán Bất biến (Audit Log Trail - BR-15)
-   * IT Admin quản lý và giám sát tính bất biến, HR Manager đối soát
-   */
   async getAuditLogs() {
     return this.prisma.auditLog.findMany({
       include: {
@@ -232,62 +262,115 @@ export class AdminService {
     });
   }
 
-  /**
-   * 6. Quản lý Danh mục Ngày Lễ, Tết Quốc gia (SoD: HR Manager - FR-01 & BR-05)
-   */
   async getHolidays() {
     return this.prisma.publicHoliday.findMany({
       orderBy: { date: 'asc' },
     });
   }
 
+  /**
+   * FIX BUG-OOD-005: Khi HR thêm ngày Lễ mới -> Tự động tính lại workingDays của các đơn đang hiệu lực chứa ngày lễ này
+   */
   async createHoliday(dto: CreateHolidayDto) {
+    const holidayDate = new Date(dto.date);
     const existing = await this.prisma.publicHoliday.findFirst({
-      where: { date: new Date(dto.date) },
+      where: { date: holidayDate },
     });
     if (existing) {
       throw new BadRequestException('Ngày Lễ này đã tồn tại trong hệ thống.');
     }
 
-    return this.prisma.publicHoliday.create({
+    const created = await this.prisma.publicHoliday.create({
       data: {
         name: dto.name.trim(),
-        date: new Date(dto.date),
+        date: holidayDate,
         description: dto.description?.trim(),
       },
     });
+
+    await this.recalculateAffectedLeaves(holidayDate);
+    return created;
   }
 
   async deleteHoliday(id: string) {
-    return this.prisma.publicHoliday.delete({
+    const holiday = await this.prisma.publicHoliday.findUnique({ where: { id } });
+    if (!holiday) throw new NotFoundException('Dữ liệu yêu cầu không tồn tại hoặc đã bị xóa.');
+
+    const deleted = await this.prisma.publicHoliday.delete({
       where: { id },
     });
+
+    await this.recalculateAffectedLeaves(holiday.date);
+    return deleted;
   }
 
-  /**
-   * 7. Quản lý Khóa kỳ công ngày 25 (SoD: HR Manager - Payroll Cutoff Lock - FR-13 & BR-07)
-   */
+  private async recalculateAffectedLeaves(targetHolidayDate: Date) {
+    const allHolidays = await this.prisma.publicHoliday.findMany({ select: { date: true } });
+    const holidayDates = allHolidays.map((h) => h.date);
+
+    const affectedLeaves = await this.prisma.leaveRequest.findMany({
+      where: {
+        status: { in: [LeaveStatus.APPROVED, LeaveStatus.PENDING, LeaveStatus.PENDING_DIRECTOR] },
+        startDate: { lte: targetHolidayDate },
+        endDate: { gte: targetHolidayDate },
+      },
+    });
+
+    for (const leave of affectedLeaves) {
+      const recalculatedDays = LeaveRulesUtil.calculateWorkingDays(
+        leave.startDate,
+        leave.endDate,
+        leave.leaveUnit,
+        holidayDates,
+      );
+      if (recalculatedDays !== leave.workingDays) {
+        await this.prisma.leaveRequest.update({
+          where: { id: leave.id },
+          data: { workingDays: recalculatedDays },
+        });
+      }
+    }
+  }
+
   async getPayrollPeriods() {
     return this.prisma.payrollPeriod.findMany({
       orderBy: { startDate: 'desc' },
     });
   }
 
+  /**
+   * FIX BUG-OOD-009: Chặn khóa sổ kỳ công nếu vẫn còn đơn PENDING / PENDING_DIRECTOR / CANCEL_REQUESTED tồn đọng trong kỳ
+   */
   async lockPayrollPeriod(adminEmail: string, dto: LockPayrollPeriodDto) {
+    const [m, y] = dto.monthYear.split('/').map(Number);
+    const startMonth = m === 1 ? 12 : m - 1;
+    const startYear = m === 1 ? y - 1 : y;
+    const startDate = new Date(`${startYear}-${String(startMonth).padStart(2, '0')}-26T00:00:00.000Z`);
+    const endDate = new Date(`${y}-${String(m).padStart(2, '0')}-25T23:59:59.999Z`);
+
+    const pendingInPeriod = await this.prisma.leaveRequest.count({
+      where: {
+        status: { in: [LeaveStatus.PENDING, LeaveStatus.PENDING_DIRECTOR, LeaveStatus.CANCEL_REQUESTED] },
+        startDate: { lte: endDate },
+      },
+    });
+
+    if (pendingInPeriod > 0) {
+      throw new BadRequestException(
+        `Không thể khóa sổ kỳ ${dto.monthYear} vì vẫn còn ${pendingInPeriod} đơn nghỉ phép đang ở trạng thái Chờ duyệt / Chờ hủy trong kỳ. Vui lòng yêu cầu Quản lý xử lý dứt điểm trước khi chốt sổ.`,
+      );
+    }
+
     let period = await this.prisma.payrollPeriod.findUnique({
       where: { monthYear: dto.monthYear },
     });
 
     if (!period) {
-      const [m, y] = dto.monthYear.split('/').map(Number);
-      const startMonth = m === 1 ? 12 : m - 1;
-      const startYear = m === 1 ? y - 1 : y;
-
       period = await this.prisma.payrollPeriod.create({
         data: {
           monthYear: dto.monthYear,
-          startDate: new Date(`${startYear}-${String(startMonth).padStart(2, '0')}-26T00:00:00.000Z`),
-          endDate: new Date(`${y}-${String(m).padStart(2, '0')}-25T23:59:59.999Z`),
+          startDate,
+          endDate,
           isLocked: true,
           lockedAt: new Date(),
           lockedBy: adminEmail,
@@ -325,9 +408,6 @@ export class AdminService {
     };
   }
 
-  /**
-   * 8. Tổng hợp Dữ liệu Tiền lương phục vụ Xuất Báo cáo Excel / PDF (SoD: HR Manager - FR-14)
-   */
   async getPayrollSummary(monthYear: string = '10/2026') {
     const users = await this.prisma.user.findMany({
       select: {
@@ -402,9 +482,6 @@ export class AdminService {
     };
   }
 
-  /**
-   * 9. Quản trị Kỹ thuật & Cấu hình SSO (SoD: Chỉ dành riêng cho IT Admin)
-   */
   async getSsoConfig() {
     return this.ssoConfig;
   }

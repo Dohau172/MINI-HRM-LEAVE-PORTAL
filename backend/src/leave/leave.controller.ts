@@ -34,10 +34,48 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Role, LeaveStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
-// Đảm bảo thư mục uploads tồn tại
 const uploadDir = './uploads';
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+/**
+ * FIX BUG-OOD-011: Kiểm tra Magic Bytes chữ ký nhị phân thật của file để chặn file giả mạo đuôi
+ */
+function validateFileMagicBytes(filePath: string, ext: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buffer = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, buffer, 0, 12, 0);
+    fs.closeSync(fd);
+
+    if (bytesRead === 0) return false; // Chặn file rỗng 0 KB (TC-FR08-009)
+
+    if (ext === '.pdf') {
+      // %PDF- (25 50 44 46 2D)
+      return buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    }
+    if (ext === '.jpg' || ext === '.jpeg') {
+      // FF D8 FF
+      return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+    if (ext === '.png') {
+      // 89 50 4E 47 0D 0A 1A 0A
+      return (
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47
+      );
+    }
+    if (ext === '.heic' || ext === '.heif') {
+      // ISO Base Media File Format: bytes 4..7 là 'ftyp'
+      return buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 const multerConfig = {
@@ -45,18 +83,21 @@ const multerConfig = {
     destination: uploadDir,
     filename: (req, file, cb) => {
       const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-      cb(null, `${uniqueSuffix}${extname(file.originalname)}`);
+      cb(null, `${uniqueSuffix}${extname(file.originalname).toLowerCase()}`);
     },
   }),
   limits: {
     fileSize: 5 * 1024 * 1024, // 5.0 MB theo BR-08
   },
   fileFilter: (req: any, file: any, cb: any) => {
-    const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png'];
+    // FIX BUG-OOD-011: Hỗ trợ thêm .heic, .heif cho iOS Safari (NFR-01)
+    const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.heif'];
     const ext = extname(file.originalname).toLowerCase();
     if (!allowedExtensions.includes(ext)) {
       return cb(
-        new BadRequestException('Định dạng file không hợp lệ! Chỉ chấp nhận .pdf, .jpg, .jpeg, .png (theo BR-08).'),
+        new BadRequestException(
+          'Định dạng tệp không hợp lệ! Chỉ chấp nhận .pdf, .jpg, .jpeg, .png, .heic và dung lượng <= 5.0 MB (theo BR-08).',
+        ),
         false,
       );
     }
@@ -71,11 +112,6 @@ export class LeaveController {
     private readonly leaveService: LeaveService,
     private readonly prisma: PrismaService,
   ) {}
-
-  // ==========================================
-  // CHỨC NĂNG CHUNG DÀNH CHO NHÂN SỰ
-  // (Employee, Manager, Director đều có quyền xin nghỉ)
-  // ==========================================
 
   @Get('balance')
   @Roles(Role.EMPLOYEE, Role.MANAGER, Role.DIRECTOR, Role.HR, Role.ADMIN)
@@ -97,7 +133,17 @@ export class LeaveController {
     @Body() dto: CreateLeaveDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    const attachmentUrl = file ? `/uploads/${file.filename}` : undefined;
+    let attachmentUrl: string | undefined;
+    if (file) {
+      const ext = extname(file.originalname).toLowerCase();
+      if (!validateFileMagicBytes(file.path, ext)) {
+        fs.unlinkSync(file.path); // Xóa ngay file giả mạo hoặc rỗng
+        throw new BadRequestException(
+          'Tệp đính kèm không hợp lệ hoặc bị hỏng chữ ký định dạng (Magic Bytes)! Chỉ chấp nhận chứng từ thật .pdf, .jpg, .png, .heic.',
+        );
+      }
+      attachmentUrl = `/uploads/${file.filename}`;
+    }
     return this.leaveService.createRequest(userId, dto, attachmentUrl);
   }
 
@@ -116,7 +162,15 @@ export class LeaveController {
     @Body() dto: EditLeaveDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    const attachmentUrl = file ? `/uploads/${file.filename}` : undefined;
+    let attachmentUrl: string | undefined;
+    if (file) {
+      const ext = extname(file.originalname).toLowerCase();
+      if (!validateFileMagicBytes(file.path, ext)) {
+        fs.unlinkSync(file.path);
+        throw new BadRequestException('Tệp đính kèm không hợp lệ hoặc bị hỏng chữ ký định dạng!');
+      }
+      attachmentUrl = `/uploads/${file.filename}`;
+    }
     return this.leaveService.editRequest(userId, id, dto, attachmentUrl);
   }
 
@@ -126,7 +180,6 @@ export class LeaveController {
     return this.leaveService.recallRequest(userId, id);
   }
 
-  // Giữ alias cho endpoint cũ để tương thích
   @Delete('request/:id/cancel')
   @Roles(Role.EMPLOYEE, Role.MANAGER, Role.DIRECTOR, Role.HR, Role.ADMIN)
   async cancelRequestOld(@CurrentUser('id') userId: string, @Param('id') id: string) {
@@ -141,6 +194,13 @@ export class LeaveController {
     @Body() dto: RequestCancelDto,
   ) {
     return this.leaveService.requestCancelApproved(userId, id, dto);
+  }
+
+  // FIX BUG-OOD-006: Cho phép nhân viên thu hồi lại Yêu cầu hủy đơn (CANCEL_REQUESTED -> APPROVED)
+  @Patch('request/:id/withdraw-cancel')
+  @Roles(Role.EMPLOYEE, Role.MANAGER, Role.DIRECTOR, Role.HR, Role.ADMIN)
+  async withdrawCancelRequest(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return this.leaveService.withdrawCancelRequest(userId, id);
   }
 
   @Get('team-calendar')
@@ -228,10 +288,11 @@ export class LeaveController {
   @Get('potential-delegatees')
   @Roles(Role.MANAGER, Role.DIRECTOR)
   async getPotentialDelegatees(@CurrentUser() user: any) {
-    // Trả về danh sách quản lý hoặc đồng nghiệp có thể nhận ủy quyền
     return this.prisma.user.findMany({
       where: {
         id: { not: user.id },
+        isActive: true,
+        canApprove: true,
         role: { in: [Role.MANAGER, Role.DIRECTOR] },
       },
       select: {

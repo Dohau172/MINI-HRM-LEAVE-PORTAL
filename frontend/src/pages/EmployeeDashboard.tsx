@@ -27,7 +27,7 @@ import {
   Sparkles,
   Calendar,
   AlertTriangle,
-  Info,
+  RotateCcw,
 } from 'lucide-react';
 
 export const EmployeeDashboard: React.FC = () => {
@@ -37,7 +37,6 @@ export const EmployeeDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'MY_REQUESTS' | 'TEAM_CALENDAR'>('MY_REQUESTS');
   const [loading, setLoading] = useState(true);
 
-  // Form tạo đơn mới (Tối ưu chuẩn 4-Clicks - NFR-02)
   const isProbation = user?.contractType === 'PROBATION';
   const [leaveType, setLeaveType] = useState<LeaveType>(isProbation ? 'UNPAID' : 'ANNUAL');
   const [leaveUnit, setLeaveUnit] = useState<LeaveUnit>('FULL_DAY');
@@ -82,14 +81,12 @@ export const EmployeeDashboard: React.FC = () => {
     fetchDashboardData();
   }, []);
 
-  // Đảm bảo nhân sự thử việc chỉ được chọn UNPAID (BR-02)
   useEffect(() => {
     if (isProbation && leaveType !== 'UNPAID') {
       setLeaveType('UNPAID');
     }
   }, [isProbation]);
 
-  // Tự động tính toán số ngày làm việc thực tế (loại trừ Thứ 7, CN và ngày Lễ - BR-05)
   useEffect(() => {
     if (startDate && endDate) {
       api
@@ -107,7 +104,6 @@ export const EmployeeDashboard: React.FC = () => {
     }
   }, [startDate, endDate, leaveUnit]);
 
-  // Click 3 Gợi ý lý do nhanh (1-Click selection)
   const quickReasons = [
     'Giải quyết việc riêng gia đình đột xuất',
     'Khám chữa bệnh và chăm sóc sức khỏe',
@@ -119,6 +115,12 @@ export const EmployeeDashboard: React.FC = () => {
     e.preventDefault();
     setFormError(null);
     setFormSuccess(null);
+
+    if (reason.trim().length < 5) {
+      setFormError('Lý do nghỉ phép phải có độ dài tối thiểu từ 5 ký tự trở lên (theo FR-05).');
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -127,7 +129,7 @@ export const EmployeeDashboard: React.FC = () => {
       formData.append('leaveUnit', leaveUnit);
       formData.append('startDate', startDate);
       formData.append('endDate', endDate);
-      formData.append('reason', reason);
+      formData.append('reason', reason.trim());
       if (file) {
         formData.append('file', file);
       }
@@ -158,6 +160,17 @@ export const EmployeeDashboard: React.FC = () => {
     }
   };
 
+  // FIX BUG-OOD-006: Thu hồi lại Yêu cầu hủy đơn (CANCEL_REQUESTED -> APPROVED)
+  const handleWithdrawCancelRequest = async (id: string) => {
+    if (!window.confirm('Bạn muốn thu hồi yêu cầu hủy và giữ nguyên đơn nghỉ phép Đã duyệt?')) return;
+    try {
+      await api.patch(`/leave/request/${id}/withdraw-cancel`);
+      fetchDashboardData();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Không thể thu hồi yêu cầu hủy.');
+    }
+  };
+
   // FR-09 & BR-11: Gửi yêu cầu hủy đơn đã duyệt
   const handleOpenCancelRequestModal = (req: LeaveRequest) => {
     setCancelModalRequest(req);
@@ -169,11 +182,17 @@ export const EmployeeDashboard: React.FC = () => {
     e.preventDefault();
     if (!cancelModalRequest) return;
     setCancelModalError(null);
+
+    if (cancelReasonInput.trim().length < 5) {
+      setCancelModalError('Lý do yêu cầu hủy đơn phải đạt tối thiểu từ 5 ký tự trở lên.');
+      return;
+    }
+
     setCancelSubmitting(true);
 
     try {
       await api.post(`/leave/request/${cancelModalRequest.id}/request-cancel`, {
-        cancelReason: cancelReasonInput,
+        cancelReason: cancelReasonInput.trim(),
       });
       setCancelModalRequest(null);
       fetchDashboardData();
@@ -196,9 +215,14 @@ export const EmployeeDashboard: React.FC = () => {
     if (!editingRequest) return;
     setEditError(null);
 
+    if (editReason.trim().length < 5) {
+      setEditError('Lý do nghỉ phép phải có độ dài tối thiểu từ 5 ký tự trở lên.');
+      return;
+    }
+
     try {
       const formData = new FormData();
-      formData.append('reason', editReason);
+      formData.append('reason', editReason.trim());
       if (editFile) {
         formData.append('file', editFile);
       }
@@ -214,7 +238,6 @@ export const EmployeeDashboard: React.FC = () => {
     }
   };
 
-  // BR-08: Ràng buộc chứng từ y tế: Nghỉ ốm < 2 ngày là tùy chọn; >= 2 ngày là BẮT BUỘC
   const isSickLeaveRequiringCert =
     leaveType === 'SICK' && calculatedDays !== null && calculatedDays >= 2.0;
 
@@ -305,9 +328,10 @@ export const EmployeeDashboard: React.FC = () => {
             </div>
             <div>
               <p className="text-xs font-medium text-slate-500">Số phép khả dụng còn lại</p>
+              {/* FIX BUG-011: Hiển thị chính xác 1 chữ số thập phân (12.5 ngày) */}
               <p className="text-2xl font-bold text-emerald-600">
-                {/* [SEEDED_BUG: BUG-06 (LOW)] - Dùng Math.floor làm tròn cắt cụt phần thập phân (12.5 ngày hiển thị thành 12 ngày) */}
-                {balance ? Math.floor(balance.remainingDays) : '0'} <span className="text-xs font-normal text-slate-500">ngày</span>
+                {balance ? balance.remainingDays.toFixed(1) : '0.0'}{' '}
+                <span className="text-xs font-normal text-slate-500">ngày</span>
               </p>
             </div>
           </div>
@@ -316,7 +340,7 @@ export const EmployeeDashboard: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* 3. FORM TẠO ĐƠN NGHỈ PHÉP (4-CLICKS UX) */}
-        <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm sticky top-20">
+        <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm lg:sticky lg:top-20">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
             <div className="flex items-center space-x-2">
               <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
@@ -387,12 +411,9 @@ export const EmployeeDashboard: React.FC = () => {
                   onChange={(e) => setLeaveType(e.target.value as LeaveType)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 >
+                  {/* FIX DIS-PROB-01: Nhân viên thử việc chỉ hiển thị duy nhất tùy chọn Nghỉ không lương */}
                   {isProbation ? (
-                    <>
-                      {/* [SEEDED_BUG: BUG-03 (MEDIUM)] - Form cho phép nhân viên thử việc chọn "Cưới / Tang (Có lương)", vi phạm BR-02 */}
-                      <option value="UNPAID">Nghỉ không hưởng lương (Thử việc)</option>
-                      <option value="WEDDING_BEREAVEMENT">Cưới / Tang (Có lương)</option>
-                    </>
+                    <option value="UNPAID">Nghỉ không hưởng lương (Thử việc)</option>
                   ) : (
                     <>
                       <option value="ANNUAL">Phép năm (Có lương)</option>
@@ -421,7 +442,7 @@ export const EmployeeDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Số ngày làm việc thực tế tính toán (Trừ T7, CN và Lễ/Tết - BR-05) */}
+            {/* Số ngày làm việc thực tế */}
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
               <span className="text-slate-600 font-medium">Số ngày thực tế trừ quỹ phép:</span>
               <span className="font-extrabold text-blue-700 text-sm">
@@ -429,29 +450,36 @@ export const EmployeeDashboard: React.FC = () => {
               </span>
             </div>
 
-            {/* Click 3: Lý do xin nghỉ & Gợi ý nhanh */}
+            {/* Click 3: Lý do xin nghỉ & Gợi ý nhanh (FIX BUG-005: Tối thiểu 5 ký tự) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                3. Lý do xin nghỉ * (Tối thiểu 10 ký tự)
+                3. Lý do xin nghỉ * (Tối thiểu 5 ký tự)
               </label>
               <textarea
                 required
                 rows={3}
-                minLength={10}
+                minLength={5}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 placeholder="Nhập lý do chi tiết..."
               />
-              {/* Chips gợi ý nhanh */}
-              {/* [SEEDED_BUG: BUG-02-OUTSIDE] [MEDIUM] - Nút Gợi ý nhanh tự ý ghi đè và xóa sạch văn bản người dùng đã gõ mà không có cảnh báo xác nhận (Ngoài SRS) */}
               <div className="flex flex-wrap gap-1.5 mt-2">
                 <span className="text-[10px] text-slate-400 font-medium self-center">Gợi ý nhanh:</span>
                 {quickReasons.map((qr, idx) => (
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => setReason(qr)}
+                    onClick={() => {
+                      if (
+                        reason.trim() &&
+                        reason.trim() !== qr &&
+                        !window.confirm('Thay thế nội dung lý do bạn đang nhập bằng mẫu gợi ý này?')
+                      ) {
+                        return;
+                      }
+                      setReason(qr);
+                    }}
                     className="px-2 py-0.5 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 rounded-full text-[11px] transition text-left"
                   >
                     + {qr}
@@ -460,22 +488,27 @@ export const EmployeeDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Đính kèm chứng từ y tế (BR-08) */}
+            {/* Đính kèm chứng từ y tế (FIX BUG-014 & BUG-OOD-011) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                Chứng từ y tế {isSickLeaveRequiringCert ? <span className="text-rose-600 font-bold">* (Bắt buộc $\ge 2$ ngày)</span> : <span className="text-slate-400 font-normal">(Tùy chọn)</span>}
+                Chứng từ y tế{' '}
+                {isSickLeaveRequiringCert ? (
+                  <span className="text-rose-600 font-bold">* (Bắt buộc ≥ 2 ngày)</span>
+                ) : (
+                  <span className="text-slate-400 font-normal">(Tùy chọn)</span>
+                )}
               </label>
               <div className="relative border border-dashed border-slate-300 rounded-xl p-3 text-center hover:border-blue-400 transition bg-slate-50/50">
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept=".pdf,.jpg,.jpeg,.png,.heic,.heif"
                   onChange={(e) => setFile(e.target.files?.[0] || null)}
                   className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                 />
                 <div className="flex flex-col items-center justify-center space-y-1">
                   <Upload className="w-5 h-5 text-slate-400" />
                   <span className="text-xs text-slate-600">
-                    {file ? file.name : 'Chọn file (.pdf, .jpg, .png) $\\le 5.0$ MB'}
+                    {file ? file.name : 'Chọn file (.pdf, .jpg, .png, .heic) ≤ 5.0 MB'}
                   </span>
                 </div>
               </div>
@@ -504,7 +537,6 @@ export const EmployeeDashboard: React.FC = () => {
 
         {/* 4. VÙNG TABS: LỊCH SỬ ĐƠN HOẶC LỊCH PHÒNG BAN */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Tab Switcher */}
           <div className="flex items-center space-x-2 border-b border-slate-200 pb-2">
             <button
               onClick={() => setActiveTab('MY_REQUESTS')}
@@ -540,7 +572,7 @@ export const EmployeeDashboard: React.FC = () => {
               }}
             />
           ) : (
-            /* BẢNG THEO DÕI ĐƠN CÁ NHÂN */
+            /* BẢNG & THẺ THEO DÕI ĐƠN CÁ NHÂN (FIX BUG-006 Mobile Responsive & BUG-013 Overflow) */
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
                 <span className="text-xs font-semibold uppercase text-slate-500 tracking-wider">
@@ -556,109 +588,197 @@ export const EmployeeDashboard: React.FC = () => {
                   Bạn chưa tạo đơn xin nghỉ phép nào trong hệ thống.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider bg-slate-50">
-                        <th className="py-3 px-4">Loại phép / Đơn vị</th>
-                        <th className="py-3 px-4">Thời gian nghỉ</th>
-                        <th className="py-3 px-4">Số ngày</th>
-                        <th className="py-3 px-4">Trạng thái</th>
-                        <th className="py-3 px-4 text-right">Thao tác</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {requests.map((req) => (
-                        <tr key={req.id} className="hover:bg-slate-50/80 transition">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900">{LEAVE_TYPE_LABELS[req.leaveType]}</div>
-                            <div className="text-xs text-slate-500">{LEAVE_UNIT_LABELS[req.leaveUnit]}</div>
-                            {req.approvalLevel === 2 && (
-                              <span className="inline-block mt-1 text-[10px] px-1.5 py-0.2 bg-purple-50 text-purple-700 font-semibold rounded">
-                                Đơn $\ge 3$ ngày (Cần 2 cấp duyệt)
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="text-slate-800 font-medium">
-                              {format(new Date(req.startDate), 'dd/MM/yyyy')} - {format(new Date(req.endDate), 'dd/MM/yyyy')}
+                <>
+                  {/* GIAO DIỆN MOBILE CARD VIEW (< 768px - FIX BUG-006) */}
+                  <div className="md:hidden divide-y divide-slate-100">
+                    {requests.map((req) => (
+                      <div key={req.id} className="p-4 space-y-2.5">
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <div className="font-bold text-slate-900 text-sm">
+                              {LEAVE_TYPE_LABELS[req.leaveType]}
                             </div>
-                            {/* [SEEDED_BUG: BUG-13] [LOW] - UI Table Layout Overflow khi nhập chuỗi dài không khoảng cách (Ngoài SRS) */}
-                            {/* Lỗi: Không áp dụng truncate/break-words, chuỗi dài không khoảng trắng sẽ làm tràn bảng và đẩy mất cột Thao tác */}
-                            <div className="text-xs text-slate-500 whitespace-nowrap overflow-visible" title={req.reason}>
-                              {req.reason}
+                            <div className="text-xs text-slate-500">
+                              {LEAVE_UNIT_LABELS[req.leaveUnit]} •{' '}
+                              <strong className="text-blue-700">{req.workingDays.toFixed(1)} ngày</strong>
                             </div>
-                          </td>
-                          <td className="py-3 px-4 font-bold text-blue-700">
-                            {req.workingDays.toFixed(1)} ngày
-                          </td>
-                          <td className="py-3 px-4">
-                            <StatusBadge status={req.status} />
-                            {req.status === 'REJECTED' && req.rejectReason && (
-                              <div className="text-xs text-rose-600 mt-1" title={req.rejectReason}>
-                                Lý do: {req.rejectReason}
-                              </div>
-                            )}
-                            {req.isDelegated && (
-                              <div className="text-[10px] text-purple-600 mt-0.5">
-                                [Duyệt qua DoA]
-                              </div>
-                            )}
-                            {req.attachmentUrl && (
-                              <div className="mt-1">
-                                <a
-                                  href={`http://localhost:5000${req.attachmentUrl}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-xs text-blue-600 underline font-medium"
-                                >
-                                  Xem chứng từ y tế
-                                </a>
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            {/* Nút thao tác theo trạng thái đơn */}
-                            {req.status === 'PENDING' || req.status === 'PENDING_DIRECTOR' ? (
-                              <div className="flex items-center justify-end space-x-1.5">
-                                <button
-                                  onClick={() => handleOpenEdit(req)}
-                                  className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                                  title="Chỉnh sửa đơn"
-                                >
-                                  <Edit className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => handleRecallRequest(req.id)}
-                                  className="inline-flex items-center px-2 py-1 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-lg text-xs font-semibold transition"
-                                  title="Rút đơn (Recall - BR-11)"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5 mr-1" />
-                                  <span>Rút đơn</span>
-                                </button>
-                              </div>
-                            ) : req.status === 'APPROVED' ? (
+                          </div>
+                          <StatusBadge status={req.status} />
+                        </div>
+
+                        <div className="text-xs font-medium text-slate-700">
+                          {format(new Date(req.startDate), 'dd/MM/yyyy')} -{' '}
+                          {format(new Date(req.endDate), 'dd/MM/yyyy')}
+                          {req.approvalLevel === 2 && (
+                            <span className="ml-2 text-[10px] px-1.5 py-0.5 bg-purple-50 text-purple-700 font-semibold rounded">
+                              Đơn ≥ 3 ngày (2 cấp)
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-600 break-all bg-slate-50 p-2 rounded-lg">
+                          {req.reason}
+                        </p>
+
+                        {req.status === 'REJECTED' && req.rejectReason && (
+                          <div className="text-xs text-rose-600 break-words">
+                            Lý do từ chối: {req.rejectReason}
+                          </div>
+                        )}
+
+                        <div className="flex justify-end items-center gap-2 pt-1">
+                          {req.status === 'PENDING' || req.status === 'PENDING_DIRECTOR' ? (
+                            <>
                               <button
-                                onClick={() => handleOpenCancelRequestModal(req)}
-                                className="inline-flex items-center px-2 py-1 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-semibold transition"
-                                title="Yêu cầu hủy phép đã duyệt (FR-09)"
+                                onClick={() => handleOpenEdit(req)}
+                                className="inline-flex items-center px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-semibold"
                               >
-                                <Undo2 className="w-3.5 h-3.5 mr-1" />
-                                <span>Yêu cầu hủy</span>
+                                <Edit className="w-3.5 h-3.5 mr-1" />
+                                <span>Sửa</span>
                               </button>
-                            ) : req.status === 'CANCEL_REQUESTED' ? (
-                              <span className="text-xs text-orange-600 font-semibold italic">
-                                Chờ QL xác nhận hủy
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-400 italic">Đã đóng</span>
-                            )}
-                          </td>
+                              <button
+                                onClick={() => handleRecallRequest(req.id)}
+                                className="inline-flex items-center px-2.5 py-1 bg-rose-50 text-rose-700 rounded-lg text-xs font-semibold"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                <span>Rút đơn</span>
+                              </button>
+                            </>
+                          ) : req.status === 'APPROVED' ? (
+                            <button
+                              onClick={() => handleOpenCancelRequestModal(req)}
+                              className="inline-flex items-center px-2.5 py-1 bg-amber-50 text-amber-700 rounded-lg text-xs font-semibold"
+                            >
+                              <Undo2 className="w-3.5 h-3.5 mr-1" />
+                              <span>Yêu cầu hủy</span>
+                            </button>
+                          ) : req.status === 'CANCEL_REQUESTED' ? (
+                            <button
+                              onClick={() => handleWithdrawCancelRequest(req.id)}
+                              className="inline-flex items-center px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                              <span>Thu hồi yêu cầu hủy</span>
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400 italic">Đã đóng</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* GIAO DIỆN DESKTOP TABLE (>= 768px - FIX BUG-013 & BUG-014) */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full table-fixed text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider bg-slate-50">
+                          <th className="py-3 px-4 w-[22%]">Loại phép / Đơn vị</th>
+                          <th className="py-3 px-4 w-[31%]">Thời gian nghỉ</th>
+                          <th className="py-3 px-4 w-[12%]">Số ngày</th>
+                          <th className="py-3 px-4 w-[18%]">Trạng thái</th>
+                          <th className="py-3 px-4 w-[17%] text-right">Thao tác</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {requests.map((req) => (
+                          <tr key={req.id} className="hover:bg-slate-50/80 transition">
+                            <td className="py-3 px-4 align-top">
+                              <div className="font-bold text-slate-900">{LEAVE_TYPE_LABELS[req.leaveType]}</div>
+                              <div className="text-xs text-slate-500">{LEAVE_UNIT_LABELS[req.leaveUnit]}</div>
+                              {req.approvalLevel === 2 && (
+                                <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 bg-purple-50 text-purple-700 font-semibold rounded">
+                                  Đơn ≥ 3 ngày (Cần 2 cấp duyệt)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 align-top">
+                              <div className="text-slate-800 font-medium">
+                                {format(new Date(req.startDate), 'dd/MM/yyyy')} -{' '}
+                                {format(new Date(req.endDate), 'dd/MM/yyyy')}
+                              </div>
+                              <div
+                                className="text-xs text-slate-500 break-all line-clamp-2 mt-0.5"
+                                title={req.reason}
+                              >
+                                {req.reason}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 align-top font-bold text-blue-700">
+                              {req.workingDays.toFixed(1)} ngày
+                            </td>
+                            <td className="py-3 px-4 align-top">
+                              <StatusBadge status={req.status} />
+                              {req.status === 'REJECTED' && req.rejectReason && (
+                                <div className="text-xs text-rose-600 mt-1 break-words" title={req.rejectReason}>
+                                  Lý do: {req.rejectReason}
+                                </div>
+                              )}
+                              {req.isDelegated && (
+                                <div className="text-[10px] text-purple-600 mt-0.5">
+                                  [Duyệt qua DoA]
+                                </div>
+                              )}
+                              {req.attachmentUrl && (
+                                <div className="mt-1">
+                                  <a
+                                    href={`http://localhost:5000${req.attachmentUrl}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-xs text-blue-600 underline font-medium"
+                                  >
+                                    Xem chứng từ y tế
+                                  </a>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 align-top text-right">
+                              {req.status === 'PENDING' || req.status === 'PENDING_DIRECTOR' ? (
+                                <div className="flex items-center justify-end space-x-1.5">
+                                  <button
+                                    onClick={() => handleOpenEdit(req)}
+                                    className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                                    title="Chỉnh sửa đơn"
+                                  >
+                                    <Edit className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleRecallRequest(req.id)}
+                                    className="inline-flex items-center px-2 py-1 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-lg text-xs font-semibold transition"
+                                    title="Rút đơn (Recall - BR-11)"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                    <span>Rút đơn</span>
+                                  </button>
+                                </div>
+                              ) : req.status === 'APPROVED' ? (
+                                <button
+                                  onClick={() => handleOpenCancelRequestModal(req)}
+                                  className="inline-flex items-center px-2 py-1 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-semibold transition"
+                                  title="Yêu cầu hủy phép đã duyệt (FR-09)"
+                                >
+                                  <Undo2 className="w-3.5 h-3.5 mr-1" />
+                                  <span>Yêu cầu hủy</span>
+                                </button>
+                              ) : req.status === 'CANCEL_REQUESTED' ? (
+                                <button
+                                  onClick={() => handleWithdrawCancelRequest(req.id)}
+                                  className="inline-flex items-center px-2 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg text-xs font-semibold transition"
+                                  title="Thu hồi lại yêu cầu hủy đơn"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                                  <span>Thu hồi hủy</span>
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400 italic">Đã đóng</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -689,7 +809,7 @@ export const EmployeeDashboard: React.FC = () => {
             <form onSubmit={handleConfirmRequestCancel} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Lý do yêu cầu hủy đơn *
+                  Lý do yêu cầu hủy đơn * (Tối thiểu 5 ký tự)
                 </label>
                 <textarea
                   required
@@ -742,11 +862,13 @@ export const EmployeeDashboard: React.FC = () => {
 
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Cập nhật lý do *</label>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Cập nhật lý do * (Tối thiểu 5 ký tự)
+                </label>
                 <textarea
                   required
                   rows={3}
-                  minLength={10}
+                  minLength={5}
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500"
@@ -757,7 +879,7 @@ export const EmployeeDashboard: React.FC = () => {
                 <label className="block text-sm font-medium text-slate-700 mb-1">Cập nhật tệp chứng từ</label>
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept=".pdf,.jpg,.jpeg,.png,.heic,.heif"
                   onChange={(e) => setEditFile(e.target.files?.[0] || null)}
                   className="w-full text-xs text-slate-500"
                 />
