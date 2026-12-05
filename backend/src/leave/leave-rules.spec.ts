@@ -1,3 +1,4 @@
+/// <reference types="jest" />
 import { LeaveType, LeaveUnit, LeaveStatus, ContractType } from '@prisma/client';
 import { LeaveRulesUtil } from './leave-rules.util';
 
@@ -7,7 +8,6 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
   // ==========================================
   describe('BR-05: Weekend & Public Holiday Exclusion Rule', () => {
     it('Chỉ tính ngày làm việc (Thứ 2 đến Thứ 6), loại trừ Thứ 7 và Chủ nhật', () => {
-      // Từ Thứ 6 (2026-10-09) đến Thứ 2 tuần sau (2026-10-12): Gồm Thứ 6 và Thứ 2 => 2 ngày
       const days = LeaveRulesUtil.calculateWorkingDays('2026-10-09', '2026-10-12', LeaveUnit.FULL_DAY);
       expect(days).toBe(2.0);
     });
@@ -23,12 +23,10 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
     });
 
     it('Tự động loại trừ ngày Lễ/Tết quốc gia nằm trong khoảng nghỉ', () => {
-      // 30/4 (Thứ 5) và 1/5 (Thứ 6) là ngày Lễ. Nghỉ từ 29/04 đến 04/05
       const holidays = [
         new Date('2026-04-30T00:00:00.000Z'),
         new Date('2026-05-01T00:00:00.000Z'),
       ];
-      // 29/4 (T4: 1d), 30/4 (Lễ: 0), 1/5 (Lễ: 0), 2/5-3/5 (T7-CN: 0), 4/5 (T2: 1d) => Tổng = 2.0 ngày
       const days = LeaveRulesUtil.calculateWorkingDays('2026-04-29', '2026-05-04', LeaveUnit.FULL_DAY, holidays);
       expect(days).toBe(2.0);
     });
@@ -64,7 +62,7 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
     });
 
     it('Hợp lệ nếu Từ ngày lùi về quá khứ trong giới hạn <= 3 ngày làm việc', () => {
-      const refDate = new Date('2026-10-15T00:00:00.000Z'); // Thứ 5
+      const refDate = new Date('2026-10-15T00:00:00.000Z');
       expect(() => {
         LeaveRulesUtil.validateBackdatedAndPayrollLock('2026-10-12', refDate, []);
       }).not.toThrow();
@@ -80,7 +78,9 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
     it('Báo lỗi nếu nộp đơn vào khoảng thời gian thuộc kỳ công đã bị khóa', () => {
       const lockedCutoff = new Date('2026-09-25T23:59:59.999Z');
       expect(() => {
-        LeaveRulesUtil.validateBackdatedAndPayrollLock('2026-09-24', new Date('2026-09-28'), [lockedCutoff]);
+        LeaveRulesUtil.validateBackdatedAndPayrollLock('2026-09-24', new Date('2026-09-28'), [
+          { monthYear: '09/2026', endDate: lockedCutoff },
+        ]);
       }).toThrow('Khoảng thời gian nghỉ thuộc kỳ tính lương đã khóa sổ');
     });
   });
@@ -101,7 +101,6 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
     });
 
     it('Được cộng dồn phép tồn năm cũ nếu thời điểm xin nghỉ trước ngày 31/03', () => {
-      // Trước 31/03: Phép năm (12) + Phép cũ (3) - Đã dùng (2) = 13 ngày khả dụng
       const balance = LeaveRulesUtil.validateAnnualLeaveBalance(10.0, 12.0, 2.0, 3.0, new Date('2026-02-15'));
       expect(balance.available).toBe(13.0);
       expect(balance.remaining).toBe(3.0);
@@ -121,11 +120,11 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
     it('Báo lỗi nếu nhân viên thử việc chọn loại phép có hưởng lương', () => {
       expect(() => {
         LeaveRulesUtil.validateProbationConstraint(ContractType.PROBATION, LeaveType.ANNUAL);
-      }).toThrow('Nhân sự trong giai đoạn thử việc chỉ được phép xin "Nghỉ không hưởng lương"');
+      }).toThrow('Nhân sự trong giai đoạn thử việc chỉ được phép tạo đơn "Nghỉ không hưởng lương"');
 
       expect(() => {
         LeaveRulesUtil.validateProbationConstraint(ContractType.PROBATION, LeaveType.SICK);
-      }).toThrow('Nhân sự trong giai đoạn thử việc chỉ được phép xin "Nghỉ không hưởng lương"');
+      }).toThrow('Nhân sự trong giai đoạn thử việc chỉ được phép tạo đơn "Nghỉ không hưởng lương"');
     });
   });
 
@@ -190,20 +189,20 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
       {
         startDate: '2026-10-26',
         endDate: '2026-10-28',
-        status: LeaveStatus.REJECTED, // Đã từ chối thì không tính trùng
+        status: LeaveStatus.REJECTED,
       },
     ];
 
     it('Báo lỗi nếu đơn mới trùng lặp với đơn PENDING', () => {
       expect(() => {
         LeaveRulesUtil.validateOverlapping('2026-10-13', '2026-10-15', existingRequests);
-      }).toThrow('Khoảng thời gian nghỉ trùng lặp với đơn nghỉ phép đã có');
+      }).toThrow('đã trùng lặp với đơn xin nghỉ phép khác của bạn');
     });
 
     it('Báo lỗi nếu đơn mới trùng lặp với đơn APPROVED', () => {
       expect(() => {
         LeaveRulesUtil.validateOverlapping('2026-10-19', '2026-10-21', existingRequests);
-      }).toThrow('Khoảng thời gian nghỉ trùng lặp với đơn nghỉ phép đã có');
+      }).toThrow('đã trùng lặp với đơn xin nghỉ phép khác của bạn');
     });
 
     it('Hợp lệ nếu khoảng thời gian trùng với đơn đã REJECTED hoặc không giao thoa', () => {
@@ -232,7 +231,7 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
 
       expect(() => {
         LeaveRulesUtil.validateCanRecall(LeaveStatus.APPROVED);
-      }).toThrow('Chỉ được phép Rút đơn khi đơn chưa được duyệt');
+      }).toThrow('Không thể thực hiện thao tác. Đơn đang ở trạng thái APPROVED không hợp lệ');
     });
 
     it('Chỉ cho phép tạo Yêu cầu hủy đối với đơn đã APPROVED', () => {
@@ -242,13 +241,13 @@ describe('Kiểm thử Quy tắc nghiệp vụ Cốt lõi (SRS v3.2 Core Busines
 
       expect(() => {
         LeaveRulesUtil.validateCanRequestCancel(LeaveStatus.PENDING);
-      }).toThrow('Chỉ có thể tạo Yêu cầu hủy đối với các đơn đã được phê duyệt');
+      }).toThrow('Không thể thực hiện thao tác. Đơn đang ở trạng thái PENDING không hợp lệ');
     });
 
     it('Bắt buộc nhập lý do từ chối tối thiểu 10 ký tự (BR-12)', () => {
       expect(() => {
         LeaveRulesUtil.validateRejectReason('Không duyệt');
-      }).toThrow('Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự');
+      }).toThrow('Lý do từ chối bắt buộc phải có tối thiểu 10 ký tự trở lên');
 
       expect(() => {
         LeaveRulesUtil.validateRejectReason('Trùng lịch dự án kiểm thử hệ thống định kỳ');
